@@ -1,136 +1,104 @@
 # Студенческий планировщик
 
-Синхронный CLI для импорта праздников из **Nager.Date** и добавления локальных задач в единый JSON `tasks.json`.
+Асинхронный сервис: регистрация/логин (JWT), CRUD по задачам, защищённый импорт праздников Nager.Date.  
+БД: MongoDB (motor). В тестах репозитории **мокируются in-memory** (Mongo не требуется).
 
-## Требования
+В репозитории две независимые части одного проекта:
 
-- Python 3.12+
+- **Часть 1 (CLI)** — `src/planner_cli`: импорт праздников из Nager.Date в `data/tasks.json`, нормализация/фильтры/мердж.
+- **Часть 2 (API)** — `src/app`: FastAPI + MongoDB (motor), JWT-авторизация, CRUD задач, импорт Nager.Date.
 
-
-## Установка и запуск
+## Установка
 
 ```bash
 python -m venv .venv
-.venv/bin/activate  # Windows: .venv\Scripts\activate
+. .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Запуск модулем:
+## Часть 1 — CLI
+
+Примеры:
 
 ```bash
-python -m planner_cli fetch-holidays --country RU --year 2025 --days 60 --keyword day --out data/tasks.json
+python -m planner_cli fetch-holidays --country RO --year 2025 --days 60 --keyword day --out data/tasks.json
 python -m planner_cli add-local --title "Прочитать статью по FastAPI" --date 2025-09-01 --out data/tasks.json
 ```
 
-## Формат данных
+## Часть 2 — FastAPI
 
-Единая модель:
+Запуск:
 
-```json
-{
-  "id": "str",
-  "title": "str",
-  "date": "YYYY-MM-DD",
-  "type": "holiday | task | meeting | deadline | news"
-}
+```bash
+uvicorn app.main:app --reload
+# Swagger: http://127.0.0.1:8000/docs
 ```
 
-Идентификаторы:
 
-* Nager: `nager_{COUNTRY}_{date}_{slug}`
-* Локальные: `local_{date}_{slug}`
+### ENV
+* `MONGO_DSN` (например, `mongodb://localhost:27017`)
+* `MONGO_DB`  (например, `planner`)
+* `JWT_SECRET` (строка ≥ 32 символов)
+* `JWT_ALG` (по умолчанию `HS256`)
+* `JWT_EXPIRE_MINUTES` (например, `60`)
 
-`slug` — нижний регистр, не-алфанумерик → `_`, схлопывание `_`, обрезка до 40 символов.
-
-## Фильтры
-
-* `--days`: оставить события в диапазоне `[сегодня, сегодня + N]` включительно.
-* `--keyword`: фильтр по подстроке (без учёта регистра) в `title`.
-
-## Поведение при повторных запусках
-
-* JSON читается из `--out` (по умолчанию `data/tasks.json`).
-* Выполняется **мердж** и **дедуп** по `id`. Новые элементы с уже существующим `id` — пропускаются.
-
-## Сообщения и коды возврата
-
-Успех:
-
-```
-OK: Imported=X, Added=Y, Skipped=Z, Saved='data/tasks.json'
+Пример:
+```bash
+export MONGO_DSN="mongodb://localhost:27017"
+export MONGO_DB="planner"
+export JWT_SECRET="change-me-please-32+chars"
+export JWT_EXPIRE_MINUTES=60
 ```
 
-Ошибки:
+### Эндпоинты
 
-* `1` — сетевые/HTTP:
+* `POST /auth/register` → `{id,email}` (409 при дублирующемся email)
+* `POST /auth/login` → `{access_token, token_type="bearer", expires_in}`
+* `POST /tasks` (Bearer) → создать
+* `GET /tasks` (Bearer) → список (`date`, `type`, `q`)
+* `GET /tasks/{id}` / `PATCH /tasks/{id}` / `DELETE /tasks/{id}` (Bearer)
+* `POST /import/nager?country=RO&year=2025` (Bearer) → импорт праздников
 
-  ```
-  ERROR: Nager.Date responded with 500 for RU/2025
-  ```
-* `2` — невалидный JSON или неожиданный формат/пустой ответ:
+### Импорт Nager.Date
 
-  ```
-  ERROR: Unexpected response schema from Nager.Date
-  ERROR: Empty holidays list from Nager.Date for RU/2025
-  ERROR: Invalid JSON in existing output file
-  ```
-* `3` — некорректные аргументы:
+* Асинхронный клиент `httpx`, таймаут 10s
+* Нормализация: `title=localName|name`, `date=YYYY-MM-DD`, `type="holiday"`, `status="todo"`,
+  `source="nager"`, `meta.source_id="nager_{country}_{date}_{slug}"`
+* Дедупликация по `(user_id, meta.source_id)`.
 
-  ```
-  ERROR: Invalid --date, expected YYYY-MM-DD >= today
-  ERROR: --title must be non-empty
-  ```
+
+### Примеры
+
+```bash
+# Регистрация
+curl -X POST http://127.0.0.1:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@example.com","password":"Qwerty123!"}'
+
+# Логин
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@example.com","password":"Qwerty123!"}' | jq -r .access_token)
+
+# Создать задачу
+curl -X POST http://127.0.0.1:8000/tasks \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"Сдать ДЗ по FastAPI","date":"2025-10-02","type":"task"}'
+```
 
 ## Тесты
 
-Тесты используют `pytest`, `responses`:
-
 ```bash
-pytest
+pytest -q --asyncio-mode=auto --cov=src --cov-report=term-missing
 ```
-
-## Линтеры
-
-
-```bash
-python -m ruff check .
-python -m mypy src 
-```
-
-Отчёт покрытия выводится в терминал.
 
 ## Структура
 
 ```
-project_root/
-├── src/planner_cli/
-│   ├── __init__.py
-│   ├── __main__.py
-│   ├── cli.py
-│   ├── nager_client.py
-│   ├── normalize.py
-│   ├── filters.py
-│   ├── io.py
-│   └── types.py
-├── tests/
-│   ├── conftest.py
-│   ├── test_normalize.py
-│   ├── test_filters.py
-│   ├── test_io_merge.py
-│   └── test_nager_client.py
-├── data/              # создаётся автоматически при записи
-├── requirements.txt
-├── pyproject.toml
-├── mypy.ini
-└── README.md
+src/
+├─ planner_cli/   # Часть 1
+└─ app/           # Часть 2
+tests/
 ```
 
-## Примеры
-
-```bash
-# Импорт праздников России на 2025 год + ближайшие 60 дней + keyword
-python -m planner_cli fetch-holidays --country RU --year 2025 --days 60 --keyword day --out data/tasks.json
-
-# Добавить локальную задачу
-python -m planner_cli add-local --title "Прочитать статью по FastAPI" --date 2025-09-01 --out data/tasks.json
-```
+> Оба модуля ставятся из `src`, mypy/pytest настроены на общий код.
