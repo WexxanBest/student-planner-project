@@ -1,8 +1,8 @@
 [project]
-name = "student-planner-cli"
-version = "0.1.0"
+name = "student-planner-project"
+version = "0.2.0"
 requires-python = ">=3.12"
-description = "Part 1: CLI for importing holidays and local tasks into a unified tasks.json"
+description = "Part 2: FastAPI backend with MongoDB, JWT auth, tasks CRUD and Nager import"
 readme = "README.md"
 
 [tool.ruff]
@@ -11,7 +11,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]
-ignore = ["E203", "B011", "E501"]
+ignore = ["E203", "B011", "E501", "B008", "B904"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -21,9 +21,8 @@ disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true
 no_implicit_optional = true
-pretty = true
 mypy_path = "src"
 
 [tool.pytest.ini_options]
-addopts = "-q --cov=src --cov-report=term-missing"
+addopts = "-q --asyncio-mode=auto --cov=src --cov-report=term-missing"
 pythonpath = ["src"]
