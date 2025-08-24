@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date
-from typing import Any, Optional, Protocol
+from typing import Any, List, Optional, Protocol
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorCollection
@@ -27,11 +27,18 @@ class TasksRepository(Protocol):
     async def create(self, user_id: str, data: TaskDict) -> TaskDict: ...
     async def get(self, user_id: str, task_id: str) -> Optional[TaskDict]: ...
     async def list(
-        self, user_id: str, *, date_eq: Optional[date] = None, type_eq: Optional[str] = None, q: Optional[str] = None
-    ) -> list[TaskDict]: ...
+        self,
+        user_id: str,
+        *,
+        date_eq: Optional[date] = None,
+        type_eq: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> List[TaskDict]: ...
     async def update(self, user_id: str, task_id: str, patch: dict[str, Any]) -> Optional[TaskDict]: ...
     async def delete(self, user_id: str, task_id: str) -> bool: ...
-    async def insert_many_nager(self, user_id: str, items: list[TaskDict]) -> tuple[int, list[TaskDict]]: ...
+    async def insert_many_with_source_id(self, user_id: str, items: List[TaskDict]) -> tuple[int, List[TaskDict]]: ...
+    # для совместимости с частью 2
+    async def insert_many_nager(self, user_id: str, items: List[TaskDict]) -> tuple[int, List[TaskDict]]: ...
 
 
 # ===== Motor implementations =====
@@ -101,8 +108,13 @@ class MotorTasksRepository(TasksRepository):
         return self._to_public(doc) if doc else None
 
     async def list(
-        self, user_id: str, *, date_eq: Optional[date] = None, type_eq: Optional[str] = None, q: Optional[str] = None
-    ) -> list[TaskDict]:
+        self,
+        user_id: str,
+        *,
+        date_eq: Optional[date] = None,
+        type_eq: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> List[TaskDict]:
         query: dict[str, Any] = {"user_id": ObjectId(user_id)}
         if date_eq:
             query["date"] = date_eq.isoformat()
@@ -111,7 +123,7 @@ class MotorTasksRepository(TasksRepository):
         if q:
             query["title"] = {"$regex": re.escape(q), "$options": "i"}
         cursor = self.coll.find(query).sort("date", 1)
-        docs = [self._to_public(d) async for d in cursor]
+        docs: List[TaskDict] = [self._to_public(d) async for d in cursor]
         return docs
 
     async def update(self, user_id: str, task_id: str, patch: dict[str, Any]) -> Optional[TaskDict]:
@@ -126,14 +138,13 @@ class MotorTasksRepository(TasksRepository):
         res = await self.coll.delete_one({"_id": ObjectId(task_id), "user_id": ObjectId(user_id)})
         return res.deleted_count == 1
 
-    async def insert_many_nager(self, user_id: str, items: list[TaskDict]) -> tuple[int, list[TaskDict]]:
-        """Вставляет праздники, пропуская дубли по meta.source_id для user_id."""
+    async def insert_many_with_source_id(self, user_id: str, items: List[TaskDict]) -> tuple[int, List[TaskDict]]:
+        """Вставляет документы, пропуская дубли по (user_id, meta.source_id)."""
         if not items:
             return 0, []
         for it in items:
             it["user_id"] = ObjectId(user_id)
-        # Используем upsert по уникальному индексу meta.source_id+user_id (создан при старте)
-        inserted: list[TaskDict] = []
+        inserted: List[TaskDict] = []
         for it in items:
             res = await self.coll.update_one(
                 {"user_id": it["user_id"], "meta.source_id": it["meta"]["source_id"]},
@@ -145,6 +156,10 @@ class MotorTasksRepository(TasksRepository):
                 if doc:
                     inserted.append(self._to_public(doc))
         return len(inserted), inserted
+
+    async def insert_many_nager(self, user_id: str, items: List[TaskDict]) -> tuple[int, List[TaskDict]]:
+        # обратная совместимость — просто делегирует в общий метод
+        return await self.insert_many_with_source_id(user_id, items)
 
 
 # ===== In-memory repositories для тестов =====
@@ -176,7 +191,7 @@ class InMemoryTasksRepository(TasksRepository):
 
     async def create(self, user_id: str, data: TaskDict) -> TaskDict:
         tid = uuid.uuid4().hex
-        doc = {
+        doc: TaskDict = {
             "id": tid,
             "user_id": user_id,
             "title": data["title"],
@@ -196,9 +211,14 @@ class InMemoryTasksRepository(TasksRepository):
         return doc
 
     async def list(
-        self, user_id: str, *, date_eq: Optional[date] = None, type_eq: Optional[str] = None, q: Optional[str] = None
-    ) -> list[TaskDict]:
-        items = [d for d in self._items.values() if d["user_id"] == user_id]
+        self,
+        user_id: str,
+        *,
+        date_eq: Optional[date] = None,
+        type_eq: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> List[TaskDict]:
+        items: List[TaskDict] = [d for d in self._items.values() if d["user_id"] == user_id]
         if date_eq:
             items = [d for d in items if d["date"] == date_eq.isoformat()]
         if type_eq:
@@ -221,14 +241,13 @@ class InMemoryTasksRepository(TasksRepository):
         del self._items[task_id]
         return True
 
-    async def insert_many_nager(self, user_id: str, items: list[TaskDict]) -> tuple[int, list[TaskDict]]:
-        # Дедуп по (user_id, meta.source_id)
+    async def insert_many_with_source_id(self, user_id: str, items: List[TaskDict]) -> tuple[int, List[TaskDict]]:
         existing_source_ids = {
             d["meta"].get("source_id")
             for d in self._items.values()
             if d["user_id"] == user_id and d.get("meta")
         }
-        inserted: list[TaskDict] = []
+        inserted: List[TaskDict] = []
         for it in items:
             sid = it["meta"]["source_id"]
             if sid in existing_source_ids:
@@ -237,3 +256,6 @@ class InMemoryTasksRepository(TasksRepository):
             inserted.append(created)
             existing_source_ids.add(sid)
         return len(inserted), inserted
+
+    async def insert_many_nager(self, user_id: str, items: List[TaskDict]) -> tuple[int, List[TaskDict]]:
+        return await self.insert_many_with_source_id(user_id, items)
