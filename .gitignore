@@ -1,0 +1,14 @@
+# virtual enviroment and settings
+venv/
+.vscode
+.idea
+
+# linters, tests and cache
+.ruff_cache
+.mypy_cache
+.pytest_cache
+.coverage
+__pycache__
+
+# other
+create_project_structure.py
