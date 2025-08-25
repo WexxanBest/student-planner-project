@@ -38,5 +38,16 @@ class Settings:
     DISABLE_MONGO_STARTUP: bool = os.getenv("DISABLE_MONGO_STARTUP", "0") == "1"
     DISABLE_REDIS_STARTUP: bool = os.getenv("DISABLE_REDIS_STARTUP", "0") == "1"
 
+    # ==== Logging ====
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
+    LOG_FORMAT: str = os.getenv("LOG_FORMAT", "json")  # json | plain
+    LOG_FILE_PATH: str = os.getenv("LOG_FILE_PATH", "logs/app.log")
+    LOG_ROTATE_MB: int = int(os.getenv("LOG_ROTATE_MB", "5"))
+    LOG_BACKUP_COUNT: int = int(os.getenv("LOG_BACKUP_COUNT", "3"))
+
+    # Переопределение TTL по эндпоинтам (опционально)
+    CACHE_TTL_TASKS: int = int(os.getenv("CACHE_TTL_TASKS", str(CACHE_TTL_SECONDS)))
+    CACHE_TTL_PREVIEW: int = int(os.getenv("CACHE_TTL_PREVIEW", "60"))
+
 
 settings = Settings()
