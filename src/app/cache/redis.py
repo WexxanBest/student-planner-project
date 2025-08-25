@@ -32,3 +32,10 @@ async def close_redis(app: FastAPI) -> None:
 
 def get_redis_from_app(app: FastAPI) -> Optional[Redis]:
     return getattr(app.state, REDIS_CLIENT_KEY, None)
+
+def get_redis(app: FastAPI) -> Optional[Redis]:
+    """
+    Возвращает инстанс Redis из app.state, если он установлен в тестах
+    (fakeredis) или при инициализации приложения.
+    """
+    return getattr(app.state, REDIS_CLIENT_KEY, None)

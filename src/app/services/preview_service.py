@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from app.external.weather_open_meteo import fetch_open_meteo, normalize_open_meteo
 from app.external.news_spaceflight import fetch_spaceflight_articles, normalize_spaceflight
+from app.external.weather_open_meteo import fetch_open_meteo, normalize_open_meteo
 
 
 async def preview_weather(

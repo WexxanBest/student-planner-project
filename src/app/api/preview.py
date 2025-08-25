@@ -1,50 +1,55 @@
 from __future__ import annotations
 
-import math
-from typing import Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.cache.service import cached_get_json
-from app.core.utils import user_id_from_request
-from app.services.preview_service import preview_news, preview_weather
+from app.core.config import settings
+from app.core.deps import get_current_user
+from app.db.repositories import UserDict
+from app.external.news_spaceflight import fetch_spaceflight_articles, normalize_spaceflight
+from app.external.weather_open_meteo import fetch_open_meteo, normalize_open_meteo
 
-router = APIRouter()
+router = APIRouter(prefix="/import/preview")
 
 
 @router.get("/weather")
-async def preview_weather_endpoint(
+async def preview_weather(
     request: Request,
-    lat: float = Query(..., description="Latitude"),
-    lon: float = Query(..., description="Longitude"),
+    lat: float = Query(...),
+    lon: float = Query(...),
     days: int = Query(3, ge=1, le=7),
-    hot_from: float = Query(25.0),
-    cold_to: float = Query(0.0),
+    hot_from: float = Query(25),
+    cold_to: float = Query(0),
+    user: UserDict = Depends(get_current_user),
 ):
-    # Быстрая валидация координат
-    if not (math.isfinite(lat) and math.isfinite(lon)):
-        raise HTTPException(status_code=400, detail="Invalid lat/lon")
-    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-        raise HTTPException(status_code=400, detail="Invalid lat/lon")
+    async def _compute() -> list[Dict[str, Any]]:
+        try:
+            raw = await fetch_open_meteo(lat, lon, days)
+        except RuntimeError:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Open-Meteo unavailable")
+        items = normalize_open_meteo(raw, lat=lat, lon=lon, hot_from=hot_from, cold_to=cold_to)
+        return [{"title": it["title"], "date": it["date"], "type": it["type"], "source": it.get("source", "open-meteo")} for it in items]
 
-    user_id = user_id_from_request(request)  # 'anon' если без токена
-
-    async def _compute():
-        return await preview_weather(lat=lat, lon=lon, days=days, hot_from=hot_from, cold_to=cold_to)
-
-    return await cached_get_json(request, user_id, _compute)
+    # Превью кешируем с меньшим TTL
+    return await cached_get_json(request, user["id"], _compute, ttl=settings.CACHE_TTL_PREVIEW)
 
 
 @router.get("/news")
-async def preview_news_endpoint(
+async def preview_news(
     request: Request,
     q: str = Query(..., min_length=1),
-    from_: Optional[str] = Query(default=None, alias="from"),
+    from_: Optional[str] = Query(None, alias="from"),
     limit: int = Query(20, ge=1, le=50),
+    user: UserDict = Depends(get_current_user),
 ):
-    user_id = user_id_from_request(request)
+    async def _compute() -> list[Dict[str, Any]]:
+        try:
+            raw = await fetch_spaceflight_articles(q, from_date=from_, limit=limit)
+        except RuntimeError:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Spaceflight News unavailable")
+        items = normalize_spaceflight(raw)
+        return [{"title": it["title"], "date": it["date"], "type": it["type"], "source": it.get("source", "spaceflight")} for it in items]
 
-    async def _compute():
-        return await preview_news(q=q.strip(), from_date=from_, limit=limit)
-
-    return await cached_get_json(request, user_id, _compute)
+    return await cached_get_json(request, user["id"], _compute, ttl=settings.CACHE_TTL_PREVIEW)

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from app.cache.service import invalidate_tasks_cache
 from app.core.deps import get_current_user
 from app.db.mongo import get_tasks_repo
 from app.db.repositories import TaskDict, TasksRepository, UserDict
@@ -11,13 +12,14 @@ from app.external.nager import fetch_nager_public_holidays, normalize_nager_item
 from app.external.news_spaceflight import fetch_spaceflight_articles, normalize_spaceflight
 from app.external.weather_open_meteo import fetch_open_meteo, normalize_open_meteo
 
-router = APIRouter()
+router = APIRouter(prefix="/import")
 
 
 @router.post("/nager")
 async def import_nager(
-    country: Annotated[str, Query(min_length=2, max_length=2, description="ISO-2")],
-    year: Annotated[int, Query(ge=1900, le=2100)],
+    request: Request,
+    country: str = Query(min_length=2, max_length=2, description="ISO-2"),
+    year: int = Query(ge=1900, le=2100),
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -27,17 +29,23 @@ async def import_nager(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Nager.Date unavailable")
 
     to_insert: List[TaskDict] = [normalize_nager_item(it, country.upper()) for it in raw_items]
-    # универсальный метод вставки с дедупом по meta.source_id
-    if hasattr(tasks, "insert_many_with_source_id"):
-        inserted_count, inserted_docs = await tasks.insert_many_with_source_id(user["id"], to_insert)  # type: ignore[attr-defined]
-    else:
-        inserted_count, inserted_docs = await tasks.insert_many_nager(user["id"], to_insert)
-    details = [{"id": d["id"], "title": d["title"], "date": d["date"], "type": d["type"]} for d in inserted_docs]
-    return {"imported": inserted_count, "skipped": len(to_insert) - inserted_count, "details": details, "errors": []}
+    inserted_count, inserted_docs = await tasks.insert_many_with_source_id(user["id"], to_insert)
+
+    # Инвалидация списков, если что-то добавили
+    if inserted_count > 0:
+        await invalidate_tasks_cache(request.app, user["id"])
+
+    return {
+        "imported": inserted_count,
+        "skipped": len(to_insert) - inserted_count,
+        "details": [{"id": d["id"], "title": d["title"], "date": d["date"], "type": d["type"]} for d in inserted_docs],
+        "errors": [],
+    }
 
 
 @router.post("/weather")
 async def import_weather(
+    request: Request,
     body: Dict[str, Any],
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
@@ -62,17 +70,22 @@ async def import_weather(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Open-Meteo unavailable")
 
     to_insert: List[TaskDict] = normalize_open_meteo(raw, lat=lat, lon=lon, hot_from=hot_from, cold_to=cold_to)
-    if hasattr(tasks, "insert_many_with_source_id"):
-        inserted_count, inserted_docs = await tasks.insert_many_with_source_id(user["id"], to_insert)  # type: ignore[attr-defined]
-    else:
-        inserted_count, inserted_docs = await tasks.insert_many_nager(user["id"], to_insert)
+    inserted_count, inserted_docs = await tasks.insert_many_with_source_id(user["id"], to_insert)
 
-    details = [{"id": d["id"], "title": d["title"], "date": d["date"], "type": d["type"]} for d in inserted_docs]
-    return {"imported": inserted_count, "skipped": len(to_insert) - inserted_count, "details": details, "errors": []}
+    if inserted_count > 0:
+        await invalidate_tasks_cache(request.app, user["id"])
+
+    return {
+        "imported": inserted_count,
+        "skipped": len(to_insert) - inserted_count,
+        "details": [{"id": d["id"], "title": d["title"], "date": d["date"], "type": d["type"]} for d in inserted_docs],
+        "errors": [],
+    }
 
 
 @router.post("/news")
 async def import_news(
+    request: Request,
     body: Dict[str, Any],
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
@@ -92,10 +105,14 @@ async def import_news(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Spaceflight News unavailable")
 
     to_insert: List[TaskDict] = normalize_spaceflight(raw)
-    if hasattr(tasks, "insert_many_with_source_id"):
-        inserted_count, inserted_docs = await tasks.insert_many_with_source_id(user["id"], to_insert)  # type: ignore[attr-defined]
-    else:
-        inserted_count, inserted_docs = await tasks.insert_many_nager(user["id"], to_insert)
+    inserted_count, inserted_docs = await tasks.insert_many_with_source_id(user["id"], to_insert)
 
-    details = [{"id": d["id"], "title": d["title"], "date": d["date"], "type": d["type"]} for d in inserted_docs]
-    return {"imported": inserted_count, "skipped": len(to_insert) - inserted_count, "details": details, "errors": []}
+    if inserted_count > 0:
+        await invalidate_tasks_cache(request.app, user["id"])
+
+    return {
+        "imported": inserted_count,
+        "skipped": len(to_insert) - inserted_count,
+        "details": [{"id": d["id"], "title": d["title"], "date": d["date"], "type": d["type"]} for d in inserted_docs],
+        "errors": [],
+    }

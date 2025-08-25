@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from datetime import date as date_cls
-from typing import Optional, List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
-from app.cache.service import cached_get_json
+from app.cache.service import cached_get_json, invalidate_tasks_cache
+from app.core.config import settings
 from app.core.deps import get_current_user
 from app.db.mongo import get_tasks_repo
-from app.db.repositories import TasksRepository, TaskDict, UserDict
+from app.db.repositories import TaskDict, TasksRepository, UserDict
 from app.models.tasks import TaskCreate, TaskOut, TaskUpdate
 
 router = APIRouter()
@@ -16,6 +17,7 @@ router = APIRouter()
 
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 async def create_task(
+    request: Request,
     payload: TaskCreate,
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
@@ -28,6 +30,8 @@ async def create_task(
         "source": "local",
     }
     created = await tasks.create(user["id"], data)
+    # Инвалидация кеша списков задач текущего пользователя
+    await invalidate_tasks_cache(request.app, user["id"])
     return TaskOut(
         id=created["id"],
         title=created["title"],
@@ -49,7 +53,6 @@ async def list_tasks(
 ):
     async def _compute() -> list[dict]:
         docs = await tasks.list(user["id"], date_eq=date, type_eq=type, q=q)
-        # сериализуем к простым dict, чтобы сохранить/отдавать из кеша как JSON
         return [
             {
                 "id": d["id"],
@@ -62,7 +65,14 @@ async def list_tasks(
             for d in docs
         ]
 
-    return await cached_get_json(request, user["id"], _compute)
+    # TTL можно переопределить для /tasks через ENV (CACHE_TTL_TASKS)
+    return await cached_get_json(
+        request,
+        user["id"],
+        _compute,
+        ttl=settings.CACHE_TTL_TASKS,
+        index_name="tasks",
+    )
 
 
 @router.get("/{task_id}", response_model=TaskOut)
@@ -86,6 +96,7 @@ async def get_task(
 
 @router.patch("/{task_id}", response_model=TaskOut)
 async def update_task(
+    request: Request,
     task_id: str,
     patch: TaskUpdate,
     tasks: TasksRepository = Depends(get_tasks_repo),
@@ -101,22 +112,12 @@ async def update_task(
     if patch.status is not None:
         patch_doc["status"] = patch.status
 
-    if not patch_doc:
-        doc = await tasks.get(user["id"], task_id)
-        if not doc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-        return TaskOut(
-            id=doc["id"],
-            title=doc["title"],
-            date=date_cls.fromisoformat(doc["date"]),
-            type=doc["type"],
-            status=doc["status"],
-            source=doc.get("source", "local"),
-        )
-
     updated = await tasks.update(user["id"], task_id, patch_doc)
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    # Инвалидация
+    await invalidate_tasks_cache(request.app, user["id"])
 
     return TaskOut(
         id=updated["id"],
@@ -128,13 +129,18 @@ async def update_task(
     )
 
 
-@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 async def delete_task(
+    request: Request,
     task_id: str,
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
-):
+) -> Response:
     ok = await tasks.delete(user["id"], task_id)
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-    return None
+
+    # Инвалидация
+    await invalidate_tasks_cache(request.app, user["id"])
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
