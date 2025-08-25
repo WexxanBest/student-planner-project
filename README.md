@@ -406,5 +406,83 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 * UI-страница `/ui/tasks` (простая таблица) доступна как демо.
 * Линтер/типизация: ruff + mypy (строгий режим) — см. `pyproject.toml`.
 
+## Часть 5 — Структурированные логи + инвалидация кеша
+
+### Включение и настройки логов
+
+По умолчанию сервис пишет **JSON Lines** в STDOUT и в файл `logs/app.log` (с ротацией по размеру).
+
+ENV:
+```bash
+export LOG_LEVEL=INFO                 # INFO|DEBUG|WARNING|ERROR
+export LOG_FORMAT=json                # json|plain
+export LOG_FILE_PATH="logs/app.log"   # путь к файлу
+export LOG_ROTATE_MB=5                # макс. размер одного файла (МБ)
+export LOG_BACKUP_COUNT=3             # сколько ротаций хранить
+````
+
+Каждая запись содержит минимум:
+
+```json
+{
+  "time":"2025-10-10T11:15:00.123Z",
+  "level":"INFO",
+  "message":"http_request",
+  "request_id":"12e5a6c2-...",
+  "user_id":"66cf1db2...",
+  "method":"GET",
+  "path":"/tasks",
+  "status":200,
+  "duration_ms":34
+}
+```
+
+`request_id` — берётся из middleware (заголовок `X-Request-Id` или сгенерированный `uuid4`).
+`user_id` — `sub` из валидного JWT (иначе `"anon"`).
+
+### TTL и инвалидация кеша
+
+Глобальные параметры:
+
+```bash
+export CACHE_TTL_SECONDS=120      # глобальный TTL
+export CACHE_MAX_BYTES=524288     # ограничение на размер ответа
+export CACHE_TTL_TASKS=120        # TTL для /tasks
+export CACHE_TTL_PREVIEW=60       # TTL для /import/preview/*
+```
+
+Ключи кеша:
+
+```
+cache:<env>:<user_id|anon>:<method>:<path>:<sha256(sorted_query)>
+```
+
+Индекс ключей для списков задач:
+
+```
+cache_index:<env>:<user_id>:tasks
+```
+
+Как работает инвалидация:
+
+* При **POST/PATCH/DELETE /tasks** — очищается `cache_index:<env>:<user_id>:tasks`, и все ключи из него удаляются.
+* При \*\*POST /import/\*`** (если появились новые записи в БД) — делается та же инвалидация индекса `tasks\`.
+* Превью-эндпоинты (`GET /import/preview/*`) **не** пишут в БД и **не** инвалидируются.
+
+Отладка: в ответах кешируемых GET есть заголовок `X-Cache: HIT|MISS`.
+
+Примеры:
+
+```bash
+# Первый запрос к списку задач — MISS; повтор — HIT:
+curl -i -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/tasks?type=task"
+curl -i -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/tasks?type=task"
+
+# Инвалидация после изменения:
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"X","date":"2025-10-02","type":"task"}' http://127.0.0.1:8000/tasks
+# следующий GET /tasks -> MISS (свежие данные)
+```
+
 ---
 
