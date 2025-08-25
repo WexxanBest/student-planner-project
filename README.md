@@ -8,6 +8,7 @@
 - **Часть 1 (CLI)** — `src/planner_cli`: импорт праздников из Nager.Date в `data/tasks.json`, нормализация/фильтры/мердж.
 - **Часть 2 (API)** — `src/app`: FastAPI + MongoDB (motor), JWT-авторизация, CRUD задач, импорт Nager.Date.
 - **Часть 3 (Интеграции)** — новые эндпоинты импорта через httpx.AsyncClient: **/import/weather** (Open-Meteo) и **/import/news** (Spaceflight).
+- **Часть 4 (Tracing + Cache)** — middleware `X-Request-Id` + Redis-кеш для безопасных GET и превью-эндпоинтов.
 
 ---
 
@@ -60,6 +61,8 @@ uvicorn app.main:app --reload
 * `JWT_SECRET` (строка ≥ 32 символов)
 * `JWT_ALG` (по умолчанию `HS256`)
 * `JWT_EXPIRE_MINUTES` (например, `60`)
+* `REDIS_URL` (например, `redis://localhost:6379/0`) — если пусто, кеш выключен
+* `CACHE_TTL_SECONDS` (по умолчанию `120`), `CACHE_MAX_BYTES` (по умолчанию `524288`)
 
 Пример:
 ```bash
@@ -67,6 +70,11 @@ export MONGO_DSN="mongodb://localhost:27017"
 export MONGO_DB="planner"
 export JWT_SECRET="change-me-please-32+chars"
 export JWT_EXPIRE_MINUTES=60
+
+# Часть 4 — кеш
+export REDIS_URL="redis://localhost:6379/0"
+export CACHE_TTL_SECONDS=120
+export CACHE_MAX_BYTES=524288
 ```
 
 ### Базовые эндпоинты
@@ -227,6 +235,73 @@ curl -X POST "http://127.0.0.1:8000/import/news" \
 
 ---
 
+
+## Часть 4 — Трассировка и кеширование
+
+### Middleware: X-Request-Id
+
+* Для каждого запроса присваивается/принимается `X-Request-Id` (uuid4, если отсутствует).
+* Заголовок возвращается в ответе, логируется строка:
+
+  ```
+  [2025-10-01T12:00:00] [X-Request-Id: 12e5a6c2-...] GET /tasks user: 66cf1db2 status: 200 duration_ms: 34
+  ```
+* Можно передать свой ID:
+
+  ```bash
+  curl -H "X-Request-Id: my-id-1" -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/tasks
+  ```
+
+### Redis-кеш (только GET)
+
+Кешируются безопасные GET-эндпоинты:
+
+* `GET /tasks` — список задач текущего пользователя.
+* Превью (дорогие внешние вызовы, **ничего не сохраняют**):
+
+  * `GET /import/preview/weather?lat=...&lon=...&days=...`
+  * `GET /import/preview/news?q=...&from=...&limit=...`
+
+Признак кеша в ответе: `X-Cache: HIT|MISS`.
+
+#### Ключи кеша
+
+```
+cache:<env>:<user_id|anon>:<method>:<path>:<sha256(sorted_query)>
+```
+
+Пример для списка задач:
+
+```
+cache:dev:507f1f77:get:/tasks:3b7a...
+# где sorted_query = "date=2025-10-02&q=FastAPI&type=task"
+```
+
+Ограничения:
+
+* Только `GET`.
+* Ответы с ошибками (`status >= 400`) не кешируются.
+* Защита от больших ответов (`CACHE_MAX_BYTES`, по умолчанию 512 Кб).
+* Если `REDIS_URL` пуст или Redis недоступен — кеш прозрачно отключается.
+
+#### Примеры
+
+```bash
+# Список задач — первый MISS, второй HIT
+curl -i -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/tasks?type=task"
+curl -i -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/tasks?type=task"
+
+# Превью погоды
+curl -i -H "Authorization: Bearer $TOKEN" \
+  "http://127.0.0.1:8000/import/preview/weather?lat=44.43&lon=26.10&days=3"
+
+# Превью новостей
+curl -i -H "Authorization: Bearer $TOKEN" \
+  "http://127.0.0.1:8000/import/preview/news?q=spacex&from=2025-10-01&limit=5"
+```
+
+---
+
 ## Формат ошибок (общий)
 
 ```json
@@ -274,12 +349,18 @@ pytest -q --asyncio-mode=auto --cov=src --cov-report=term-missing
 ```
 src/
 ├─ planner_cli/                 # Часть 1
-└─ app/                         # Часть 2 + 3
+└─ app/                         # Часть 2–4
    ├─ main.py
    ├─ core/
    │  ├─ config.py
    │  ├─ security.py
-   │  └─ http.py
+   │  ├─ http.py
+   │  └─ utils.py
+   ├─ middleware/
+   │  └─ request_id.py
+   ├─ cache/
+   │  ├─ redis.py
+   │  └─ service.py
    ├─ db/
    │  ├─ mongo.py
    │  └─ repositories.py
@@ -289,14 +370,13 @@ src/
    ├─ api/
    │  ├─ auth.py
    │  ├─ tasks.py
-   │  └─ importers.py           # /import/nager, /import/weather, /import/news
-   ├─ external/                 # интеграции (httpx)
-   │  ├─ base.py
-   │  ├─ nager.py
-   │  ├─ weather_open_meteo.py
-   │  └─ news_spaceflight.py
-   └─ services/
-      └─ nager.py               # шима для обратной совместимости (часть 2)
+   │  ├─ importers.py
+   │  └─ preview.py
+   └─ external/
+      ├─ base.py
+      ├─ nager.py
+      ├─ weather_open_meteo.py
+      └─ news_spaceflight.py
 tests/
 ```
 
@@ -328,5 +408,3 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 
 ---
 
-```
-```
