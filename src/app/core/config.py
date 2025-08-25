@@ -8,9 +8,17 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Settings:
+    # ==== App ====
+    APP_ENV: str = os.getenv("APP_ENV", "dev")
+    BASE_DIR: Path = Path(__file__).resolve().parent.parent
+    TEMPLATES_DIR: Path = BASE_DIR / "templates"
+
+    # ==== Mongo ====
     MONGO_DSN: str = os.getenv("MONGO_DSN", "mongodb://localhost:27017")
     MONGO_DB: str = os.getenv("MONGO_DB", "planner")
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "dev-secret-change-me-32-characters-minimum")
+
+    # ==== JWT ====
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "change-me-please-32-characters-secret")
     JWT_ALG: str = os.getenv("JWT_ALG", "HS256")
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
     PROJECT_DIR: Path = Path(__file__).resolve().parents[2]
@@ -19,6 +27,16 @@ class Settings:
     @property
     def access_token_timedelta(self) -> timedelta:
         return timedelta(minutes=self.JWT_EXPIRE_MINUTES)
+
+    # ==== Cache (Redis) ====
+    # Пустая строка — кеш выключен; в тестах подменяется fakeredis в app.state.
+    REDIS_URL: str = os.getenv("REDIS_URL", "")
+    CACHE_TTL_SECONDS: int = int(os.getenv("CACHE_TTL_SECONDS", "120"))
+    CACHE_MAX_BYTES: int = int(os.getenv("CACHE_MAX_BYTES", str(512 * 1024)))  # 512 KB
+
+    # ==== Feature flags (для тестов/локалки) ====
+    DISABLE_MONGO_STARTUP: bool = os.getenv("DISABLE_MONGO_STARTUP", "0") == "1"
+    DISABLE_REDIS_STARTUP: bool = os.getenv("DISABLE_REDIS_STARTUP", "0") == "1"
 
 
 settings = Settings()
