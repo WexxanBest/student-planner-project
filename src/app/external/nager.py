@@ -1,9 +1,9 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import re
 from typing import Any, Dict, List
 
-from app.core.http import async_client
+from httpx import AsyncClient
 
 NAGER_BASE_URL = "https://date.nager.at/api/v3/PublicHolidays"
 
@@ -20,10 +20,9 @@ def slugify(text: str, *, max_len: int = 40) -> str:
     return t or "item"
 
 
-async def fetch_nager_public_holidays(year: int, country: str) -> List[Dict[str, Any]]:
+async def fetch_nager_public_holidays(client: AsyncClient, year: int, country: str) -> List[Dict[str, Any]]:
     url = f"{NAGER_BASE_URL}/{year}/{country}"
-    async with async_client() as client:
-        resp = await client.get(url)
+    resp = await client.get(url)
     if resp.status_code != 200:
         raise RuntimeError("nager_error")
     data = resp.json()

@@ -1,23 +1,19 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
-from typing import Any, Dict, List
-
-from app.core.http import async_client
+from httpx import AsyncClient
 
 OPEN_METEO_BASE_URL = "https://api.open-meteo.com/v1/forecast"
 
 
 def _fmt_coord(x: float) -> str:
-    # normalize coordinate for stable source_id key
     return f"{x:.2f}"
 
 
 def _is_precipitation(code: int) -> bool:
-    # Simplified: drizzle (51–57), freezing drizzle/rain (66–67), rain showers (80–82)
     return (51 <= code <= 57) or (66 <= code <= 67) or (80 <= code <= 82)
 
 
-async def fetch_open_meteo(lat: float, lon: float, days: int) -> Dict[str, Any]:
+async def fetch_open_meteo(client: AsyncClient, lat: float, lon: float, days: int) -> dict[str, object]:
     params = {
         "latitude": lat,
         "longitude": lon,
@@ -25,8 +21,7 @@ async def fetch_open_meteo(lat: float, lon: float, days: int) -> Dict[str, Any]:
         "forecast_days": days,
         "timezone": "UTC",
     }
-    async with async_client() as client:
-        resp = await client.get(OPEN_METEO_BASE_URL, params=params)
+    resp = await client.get(OPEN_METEO_BASE_URL, params=params)
     if resp.status_code != 200:
         raise RuntimeError("openmeteo_error")
     data = resp.json()
@@ -36,20 +31,20 @@ async def fetch_open_meteo(lat: float, lon: float, days: int) -> Dict[str, Any]:
 
 
 def normalize_open_meteo(
-    raw: Dict[str, Any],
+    raw: dict[str, object],
     *,
     lat: float,
     lon: float,
     hot_from: float = 25.0,
     cold_to: float = 0.0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, object]]:
     daily = raw.get("daily") or {}
-    dates: List[str] = list(daily.get("time") or [])
-    weathercodes: List[int] = list(daily.get("weathercode") or [])
-    tmax: List[float] = list(daily.get("temperature_2m_max") or [])
-    tmin: List[float] = list(daily.get("temperature_2m_min") or [])
+    dates: list[str] = list(daily.get("time") or [])  # type: ignore[assignment]
+    weathercodes: list[int] = list(daily.get("weathercode") or [])  # type: ignore[assignment]
+    tmax: list[float] = list(daily.get("temperature_2m_max") or [])  # type: ignore[assignment]
+    tmin: list[float] = list(daily.get("temperature_2m_min") or [])  # type: ignore[assignment]
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, object]] = []
     lat_s, lon_s = _fmt_coord(lat), _fmt_coord(lon)
 
     for i, d in enumerate(dates):

@@ -1,16 +1,17 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import hashlib
 from typing import Any, Dict, List, Optional
 
-from app.core.http import async_client
+from httpx import AsyncClient
 
 SPACEFLIGHT_BASE_URL = "https://api.spaceflightnewsapi.net/v4/articles/"
 
 
-async def fetch_spaceflight_articles(q: str, *, from_date: Optional[str], limit: int) -> Dict[str, Any]:
-    params = {"limit": limit}
-    # По API v4 общий параметр поиска называется "search"
+async def fetch_spaceflight_articles(
+    client: AsyncClient, q: str, *, from_date: Optional[str], limit: int
+) -> Dict[str, Any]:
+    params: Dict[str, Any] = {"limit": limit}
     if q:
         params["search"] = q
     # Не полагаемся на точное имя фильтра по дате — тесты мокируют URL целиком/маской.
@@ -18,8 +19,7 @@ async def fetch_spaceflight_articles(q: str, *, from_date: Optional[str], limit:
         # используем распространённый вариант поля:
         params["published_at_gte"] = from_date
 
-    async with async_client() as client:
-        resp = await client.get(SPACEFLIGHT_BASE_URL, params=params)
+    resp = await client.get(SPACEFLIGHT_BASE_URL, params=params)
     if resp.status_code != 200:
         raise RuntimeError("spaceflight_error")
     data = resp.json()
