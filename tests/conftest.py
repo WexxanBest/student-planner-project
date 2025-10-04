@@ -1,12 +1,12 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 import pytest
 from httpx import AsyncClient, ASGITransport
 
 from app.main import app
-from app.db.repositories import InMemoryTasksRepository, InMemoryUsersRepository
-from app.db.mongo import get_tasks_repo, get_users_repo
+from app.repositories import InMemoryTasksRepository, InMemoryUsersRepository
+from app.core.di import get_tasks_repo, get_users_repo
 
 
 @pytest.fixture(autouse=True, scope="session")
