@@ -1,11 +1,11 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.config import settings
 from app.core.security import create_access_token, hash_password, verify_password
-from app.db.mongo import get_users_repo
-from app.db.repositories import UsersRepository
+from app.core.di import get_users_repo
+from app.repositories import UsersRepository
 from app.models.users import TokenResponse, UserCreate, UserOut
 
 router = APIRouter()
@@ -34,3 +34,5 @@ async def login(user: UserCreate, users: UsersRepository = Depends(get_users_rep
         access_token=token,
         expires_in=settings.JWT_EXPIRE_MINUTES * 60,
     )
+
+

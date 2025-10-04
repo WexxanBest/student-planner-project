@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from typing import Annotated, Optional
 
@@ -6,8 +6,8 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.security import decode_token
-from app.db.mongo import get_users_repo
-from app.db.repositories import UsersRepository
+from app.core.di import get_users_repo
+from app.repositories import UsersRepository
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -28,3 +28,5 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
     return user
+
+

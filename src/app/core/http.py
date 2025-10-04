@@ -1,15 +1,9 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from httpx import AsyncClient, Limits
 
 
-def async_client() -> AsyncClient:
-    """Factory for an AsyncClient with sane defaults.
-
-    Use as:
-        async with async_client() as client:
-            ...
-    """
+def create_http_client() -> AsyncClient:
     return AsyncClient(
         timeout=10.0,
         headers={"Accept": "application/json"},

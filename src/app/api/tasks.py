@@ -1,16 +1,16 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from datetime import date as date_cls
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 
 from app.cache.service import cached_get_json, invalidate_tasks_cache
 from app.core.config import settings
 from app.core.deps import get_current_user
-from app.db.mongo import get_tasks_repo
-from app.db.repositories import TaskDict, TasksRepository, UserDict
+from app.core.di import get_tasks_repo
 from app.models.tasks import TaskCreate, TaskOut, TaskUpdate
+from app.repositories import TaskDict, TasksRepository, UserDict
 
 router = APIRouter()
 
@@ -19,6 +19,7 @@ router = APIRouter()
 async def create_task(
     request: Request,
     payload: TaskCreate,
+    background_tasks: BackgroundTasks,
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
 ) -> TaskOut:
@@ -30,8 +31,7 @@ async def create_task(
         "source": "local",
     }
     created = await tasks.create(user["id"], data)
-    # Инвалидация кеша списков задач текущего пользователя
-    await invalidate_tasks_cache(request.app, user["id"])
+    background_tasks.add_task(invalidate_tasks_cache, request.app, user["id"])
     return TaskOut(
         id=created["id"],
         title=created["title"],
@@ -65,7 +65,6 @@ async def list_tasks(
             for d in docs
         ]
 
-    # TTL можно переопределить для /tasks через ENV (CACHE_TTL_TASKS)
     return await cached_get_json(
         request,
         user["id"],
@@ -99,6 +98,7 @@ async def update_task(
     request: Request,
     task_id: str,
     patch: TaskUpdate,
+    background_tasks: BackgroundTasks,
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
 ) -> TaskOut:
@@ -116,8 +116,7 @@ async def update_task(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
-    # Инвалидация
-    await invalidate_tasks_cache(request.app, user["id"])
+    background_tasks.add_task(invalidate_tasks_cache, request.app, user["id"])
 
     return TaskOut(
         id=updated["id"],
@@ -133,6 +132,7 @@ async def update_task(
 async def delete_task(
     request: Request,
     task_id: str,
+    background_tasks: BackgroundTasks,
     tasks: TasksRepository = Depends(get_tasks_repo),
     user: UserDict = Depends(get_current_user),
 ) -> Response:
@@ -140,7 +140,6 @@ async def delete_task(
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
-    # Инвалидация
-    await invalidate_tasks_cache(request.app, user["id"])
+    background_tasks.add_task(invalidate_tasks_cache, request.app, user["id"])
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
