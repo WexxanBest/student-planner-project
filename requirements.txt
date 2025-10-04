@@ -18,3 +18,4 @@ ruff>=0.5.0
 mypy>=1.10.0
 redis>=5.0.4
 fakeredis[asyncio]>=2.23.3
+APScheduler>=3.10.4
